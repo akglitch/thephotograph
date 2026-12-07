@@ -1,90 +1,160 @@
-'use client';
+﻿'use client';
 
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useRouter } from 'next/navigation';
 import { galleryImages, categories as categoryNames } from '../data/galleryImages';
-import CustomCursor from './customCursor';
+import { imageSizes, getRatio } from '../data/imageSizes';
 import CommentSection from './commentSection';
 
-export default function PortfolioGallery({ 
-  initialCategory = 'all', 
+function packJustifiedRows(images, targetRatioSum) {
+  if (targetRatioSum <= 1) {
+    return images.map((img) => ({
+      items: [{ image: img, ratio: getRatio(img.src) }],
+      sum: getRatio(img.src),
+      isIncomplete: false,
+    }));
+  }
+
+  const rows = [];
+  let current = [];
+  let sum = 0;
+
+  images.forEach((img, idx) => {
+    const ratio = getRatio(img.src);
+    current.push({ image: img, ratio, globalIndex: idx });
+    sum += ratio;
+
+    if (sum >= targetRatioSum) {
+      rows.push({ items: current, sum, isIncomplete: false });
+      current = [];
+      sum = 0;
+    }
+  });
+
+  if (current.length > 0) {
+    rows.push({
+      items: current,
+      sum,
+      isIncomplete: sum < targetRatioSum * 0.78,
+    });
+  }
+
+  return rows;
+}
+
+export default function PortfolioGallery({
+  initialCategory = 'all',
   hideFilters = false,
-  title = 'glitchStudioz',
-  subtitle = 'Curated Collection'
 }) {
-  const router = useRouter();
   const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [selectedImage, setSelectedImage] = useState(null);
   const [loadedImages, setLoadedImages] = useState(new Set());
-
   const [showBio, setShowBio] = useState(false);
+  const [targetRatio, setTargetRatio] = useState(3.35);
 
-  // Touch swipe tracking
   const touchStartX = useRef(null);
   const touchStartY = useRef(null);
-  
-  // Reverse the images so the newest (last in data) appear first
-  const displayImages = [...galleryImages].reverse();
-  
+
+  // Newest works first
+  const displayImages = useMemo(() => [...galleryImages].reverse(), []);
+
+  // Sync initial category from ?category= query string when navigated from home
   useEffect(() => {
-    if (showBio) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = 'unset';
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const cat = params.get('category');
+    if (cat && categoryNames.some((c) => c.id === cat && c.id !== 'wedding')) {
+      const timer = setTimeout(() => setActiveCategory(cat), 0);
+      return () => clearTimeout(timer);
     }
-  }, [showBio]);
+  }, []);
 
-  const categories = categoryNames.map((cat) => ({
-    id: cat.id,
-    name: cat.label,
-    count: cat.id === 'all' 
-      ? displayImages.length 
-      : displayImages.filter(img => img.category === cat.id).length
-  }));
+  // Responsive target aspect-ratio sum per justified row
+  useEffect(() => {
+    const updateRatio = () => {
+      const w = window.innerWidth;
+      if (w < 640) setTargetRatio(0.5); // 1 per row on phones
+      else if (w < 1024) setTargetRatio(2.1); // ~2-3 per row on tablets
+      else if (w < 1440) setTargetRatio(3.25); // ~3-4 per row on laptops
+      else setTargetRatio(3.85); // ~4-5 per row on wide screens
+    };
+    updateRatio();
+    window.addEventListener('resize', updateRatio);
+    return () => window.removeEventListener('resize', updateRatio);
+  }, []);
 
-  const filteredImages =
-    activeCategory === 'all'
-      ? displayImages
-      : displayImages.filter((img) => img.category === activeCategory);
+  useEffect(() => {
+    document.body.style.overflow = showBio || selectedImage ? 'hidden' : 'unset';
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
+  }, [showBio, selectedImage]);
+
+  const categories = useMemo(
+    () =>
+      categoryNames.map((cat) => ({
+        id: cat.id,
+        name: cat.label,
+        count:
+          cat.id === 'all'
+            ? displayImages.length
+            : displayImages.filter((img) => img.category === cat.id).length,
+      })),
+    [displayImages]
+  );
+
+  const filteredImages = useMemo(
+    () =>
+      activeCategory === 'all'
+        ? displayImages
+        : displayImages.filter((img) => img.category === activeCategory),
+    [activeCategory, displayImages]
+  );
+
+  const justifiedRows = useMemo(
+    () => packJustifiedRows(filteredImages, targetRatio),
+    [filteredImages, targetRatio]
+  );
 
   const handleImageLoad = (imageId) => {
     setLoadedImages((prev) => new Set(prev).add(imageId));
   };
 
-  const openLightbox = (image) => {
-    setSelectedImage(image);
-    document.body.style.overflow = 'hidden';
-  };
+  const openLightbox = (image) => setSelectedImage(image);
+  const closeLightbox = () => setSelectedImage(null);
 
-  const closeLightbox = () => {
-    setSelectedImage(null);
-    document.body.style.overflow = 'unset';
-  };
+  const navigateLightbox = useCallback(
+    (direction) => {
+      setSelectedImage((current) => {
+        if (!current) return current;
+        const currentIndex = filteredImages.findIndex((img) => img.id === current.id);
+        const list = currentIndex !== -1 ? filteredImages : displayImages;
+        const idx = currentIndex !== -1 ? currentIndex : list.findIndex((img) => img.id === current.id);
+        const nextIndex = (idx + direction + list.length) % list.length;
+        return list[nextIndex];
+      });
+    },
+    [filteredImages, displayImages]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (selectedImage) setSelectedImage(null);
+        if (showBio) setShowBio(false);
+        return;
+      }
       if (!selectedImage) return;
-      if (e.key === 'Escape') closeLightbox();
       if (e.key === 'ArrowRight') navigateLightbox(1);
       if (e.key === 'ArrowLeft') navigateLightbox(-1);
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedImage]);
+  }, [selectedImage, showBio, navigateLightbox]);
 
-  const navigateLightbox = useCallback((direction) => {
-    setSelectedImage((current) => {
-      if (!current) return current;
-      const currentIndex = displayImages.findIndex((img) => img.id === current.id);
-      const nextIndex = (currentIndex + direction + displayImages.length) % displayImages.length;
-      return displayImages[nextIndex];
-    });
-  }, [displayImages]);
-
-  // Touch / swipe handlers
   const handleTouchStart = (e) => {
     touchStartX.current = e.touches[0].clientX;
     touchStartY.current = e.touches[0].clientY;
@@ -94,7 +164,6 @@ export default function PortfolioGallery({
     if (touchStartX.current === null) return;
     const dx = e.changedTouches[0].clientX - touchStartX.current;
     const dy = e.changedTouches[0].clientY - touchStartY.current;
-    // Only trigger if horizontal swipe dominates and exceeds threshold
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) {
       navigateLightbox(dx < 0 ? 1 : -1);
     }
@@ -102,55 +171,30 @@ export default function PortfolioGallery({
     touchStartY.current = null;
   };
 
+  const activeLightboxIndex = selectedImage
+    ? filteredImages.findIndex((img) => img.id === selectedImage.id)
+    : -1;
+
   return (
     <>
-      <section
-        className="relative min-h-screen overflow-hidden bg-background font-sans text-foreground"
-      >
-        <div className="mx-auto max-w-8xl px-6 py-32 sm:px-12 lg:px-24">
-
-          {/* Header Section */}
-          <div className="flex flex-col md:flex-row md:items-end md:justify-between mb-24 border-b border-border pb-12">
-            <div className="max-w-2xl">
-              <motion.p
-                initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.8 }}
-                className="text-xs uppercase tracking-[0.3em] text-muted-foreground mb-6"
-              >
-                {subtitle}
-              </motion.p>
-              <motion.h1
-                initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 1, delay: 0.2 }}
-                className="relative -top-2 text-5xl md:text-6xl lg:text-7xl font-signature text-foreground/90 leading-tight"
-              >
-                {title}
-              </motion.h1>
-            </div>
-
-            <div className="flex flex-col items-start md:items-end gap-12">
-              <motion.button
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1, delay: 0.4 }}
-                onClick={() => setShowBio(true)}
-                className="group flex items-center gap-4 text-[10px] uppercase tracking-[0.4em] text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <span className="w-8 h-[1px] bg-border group-hover:w-12 group-hover:bg-foreground transition-all duration-500" />
-                Studio / About
-              </motion.button>
-
-              {!hideFilters && (
-                <motion.div
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1, delay: 0.5 }}
-                  className="flex flex-wrap gap-8"
-                >
+      <section className="relative min-h-screen bg-background font-sans text-foreground">
+        <div className="mx-auto max-w-[1680px] px-6 py-10 md:px-12 md:py-14 lg:px-16">
+          {/* Minimal Text Filter & Bio Bar */}
+          <div className="mb-12 flex flex-col gap-6 border-b border-border md:flex-row md:items-center md:justify-between">
+            {!hideFilters ? (
+              <nav aria-label="Gallery categories" className="flex flex-wrap items-center gap-7 sm:gap-9">
                 {categories.map((category) => {
-                  const className = `relative pb-1 text-xs uppercase tracking-[0.2em] transition-all duration-500 hover:text-foreground ${
-                    activeCategory === category.id ? 'text-foreground' : 'text-muted-foreground'
-                  }`;
+                  const isActive = activeCategory === category.id;
 
                   if (category.id === 'wedding') {
                     return (
-                      <a key={category.id} href="/wedding" className={className}>
+                      <Link
+                        key={category.id}
+                        href="/wedding"
+                        className="relative pb-4 text-[11px] uppercase tracking-[0.24em] text-muted-foreground transition-colors duration-300 hover:text-foreground"
+                      >
                         {category.name}
-                      </a>
+                      </Link>
                     );
                   }
 
@@ -159,177 +203,224 @@ export default function PortfolioGallery({
                       key={category.id}
                       type="button"
                       onClick={() => setActiveCategory(category.id)}
-                      className={className}
+                      className={`relative pb-4 text-[11px] uppercase tracking-[0.24em] transition-colors duration-300 ${
+                        isActive
+                          ? 'text-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
                     >
                       {category.name}
-                      <span className={`absolute bottom-0 left-0 h-px bg-foreground transition-all duration-500 ${
-                        activeCategory === category.id ? 'w-full' : 'w-0'
-                      }`} />
+                      {isActive && (
+                        <motion.span
+                          layoutId="galleryFilterUnderline"
+                          transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                          className="absolute inset-x-0 -bottom-px h-[1.5px] bg-foreground"
+                        />
+                      )}
                     </button>
                   );
                 })}
-              </motion.div>
-              )}
-          </div>
-        </div>
+              </nav>
+            ) : (
+              <div />
+            )}
 
-        {/* Masonry Grid */}
-          <div className="columns-1 sm:columns-3 lg:columns-4 xl:columns-5 gap-4 gap-y-8 space-y-8">
-            {filteredImages.map((image, index) => (
-              <motion.article
-                key={image.id}
-                layout
-                initial={{ opacity: 0, y: 30 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: "-100px" }}
-                transition={{ duration: 0.8, delay: (index % 3) * 0.1 }}
-                className="group break-inside-avoid cursor-pointer overflow-hidden mb-8"
-                onClick={() => openLightbox(image)}
+            <div className="flex items-center justify-end pb-4">
+              <button
+                type="button"
+                onClick={() => setShowBio(true)}
+                className="group inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.26em] text-muted-foreground transition-colors hover:text-foreground"
               >
-                <div className="relative w-full overflow-hidden bg-muted">
-                  {!loadedImages.has(image.id) && (
-                    <div className="absolute inset-0 z-10 bg-muted animate-pulse" />
-                  )}
+                <span className="h-px w-6 bg-border transition-all duration-300 group-hover:w-9 group-hover:bg-foreground" />
+                Artist Statement
+              </button>
+            </div>
+          </div>
 
-                  {/* Artist Tag - Vertical Signature */}
-                  <div className="absolute left-3 top-1/2 -translate-y-1/2 z-20 pointer-events-none origin-left -rotate-90">
-                    <p className="text-[9px] uppercase tracking-[0.4em] text-foreground/30 group-hover:text-foreground/80 transition-all duration-700 whitespace-nowrap">
-                      Kwaku Ntiri &copy; {new Date().getFullYear()}
-                    </p>
-                  </div>
+          {/* Natural-Aspect Justified Gallery Wall */}
+          <div className="space-y-5 sm:space-y-6">
+            {justifiedRows.map((row, rowIdx) => (
+              <div
+                key={`${activeCategory}-row-${rowIdx}`}
+                className="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-6"
+              >
+                {row.items.map(({ image, ratio }, itemIdx) => {
+                  const [w, h] = imageSizes[image.src] || [1600, 1200];
 
-                  {/* Dynamically size based on aspect ratios or just use intrinsic sizing. For masonry, standard images with auto height works best. */}
-                  <Image
-                    src={image.src}
-                    alt={image.alt}
-                    width={800}
-                    height={1200}
-                    className="w-full h-auto object-cover transition-transform duration-[1.5s] ease-[cubic-bezier(0.25,1,0.5,1)] group-hover:scale-[1.03] grayscale-[30%] group-hover:grayscale-0"
-                    onLoad={() => handleImageLoad(image.id)}
-                    priority={index < 4 || image.src === '/img4.jpg' || image.src === '/20251005_125020.jpg'}
-                    onContextMenu={(e) => e.preventDefault()}
-                    draggable={false}
+                  return (
+                    <motion.article
+                      key={image.id}
+                      initial={{ opacity: 0, y: 18 }}
+                      whileInView={{ opacity: 1, y: 0 }}
+                      viewport={{ once: true, margin: '-40px' }}
+                      transition={{
+                        duration: 0.65,
+                        delay: itemIdx * 0.05,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      style={{ flexGrow: ratio, flexBasis: 0 }}
+                      className="group min-w-0 cursor-pointer"
+                      onClick={() => openLightbox(image)}
+                    >
+                      <div className="relative w-full overflow-hidden bg-muted">
+                        {!loadedImages.has(image.id) && (
+                          <div className="absolute inset-0 z-10 animate-pulse bg-muted" />
+                        )}
+                        <Image
+                          src={image.src}
+                          alt={image.alt}
+                          width={w}
+                          height={h}
+                          sizes={
+                            targetRatio <= 1
+                              ? '100vw'
+                              : `${Math.round((ratio / Math.max(row.sum, targetRatio)) * 100)}vw`
+                          }
+                          className="block h-auto w-full transition-transform duration-700 ease-out group-hover:scale-[1.02]"
+                          onLoad={() => handleImageLoad(image.id)}
+                          priority={rowIdx === 0}
+                          onContextMenu={(e) => e.preventDefault()}
+                          draggable={false}
+                        />
+                      </div>
+                    </motion.article>
+                  );
+                })}
+
+                {/* Spacer keeps incomplete final row at natural scale instead of stretching huge */}
+                {row.isIncomplete && (
+                  <div
+                    aria-hidden="true"
+                    className="hidden sm:block"
+                    style={{
+                      flexGrow: Math.max(0, targetRatio - row.sum),
+                      flexBasis: 0,
+                    }}
                   />
-                </div>
-
-
-              </motion.article>
+                )}
+              </div>
             ))}
           </div>
 
-          {/* Guestbook / Comment Section */}
-          <CommentSection />
-
-          {/* Footer Call to Action */}
-          <motion.div
-            initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }} transition={{ duration: 1 }}
-            className="mt-40 pt-20 border-t border-border text-center"
-          >
-            <p className="text-xs uppercase tracking-[0.3em] text-muted-foreground mb-6">Inquiries</p>
-            <h2 className="text-4xl md:text-6xl font-serif text-foreground uppercase tracking-widest font-light mb-12">Private Commissions</h2>
-            
-            <div className="flex flex-col items-center justify-center gap-3 mb-12 text-sm text-muted-foreground tracking-widest uppercase">
-              <p><a href="mailto:ntirianinakwa@gmail.com" className="hover:text-foreground transition-colors">ntirianinakwa@gmail.com</a></p>
-              <p><a href="https://wa.me/233209742331" className="hover:text-foreground transition-colors">+233 209742331</a></p>
-              <p>Accra East Legon</p>
-            </div>
-
-            <button className="text-xs uppercase tracking-[0.2em] text-foreground border border-border px-12 py-5 hover:bg-foreground hover:text-background transition-colors duration-500">
-              Contact Studio
-            </button>
-          </motion.div>
+          {/* Guestbook / Reflections */}
+          <div className="pb-16 md:pb-24">
+            <CommentSection />
+          </div>
         </div>
 
-        {/* Lightbox */}
+        {/* Museum Viewing Room Lightbox */}
         <AnimatePresence>
           {selectedImage && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.5 }}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-[#050505] px-4 py-8"
+              transition={{ duration: 0.3 }}
+              className="fixed inset-0 z-50 flex flex-col justify-between bg-background/98 px-4 py-6 text-foreground backdrop-blur-md sm:px-10 sm:py-8"
               onClick={closeLightbox}
               onContextMenu={(e) => e.preventDefault()}
               onTouchStart={handleTouchStart}
               onTouchEnd={handleTouchEnd}
             >
-              {/* Top Minimal Header */}
-              <div className="absolute top-0 left-0 w-full p-8 flex justify-between items-center z-20">
-                <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{displayImages.findIndex(img => img.id === selectedImage.id) + 1} / {displayImages.length}</p>
+              {/* Top Bar */}
+              <div
+                className="mx-auto flex w-full max-w-[1680px] items-center justify-between border-b border-border pb-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center gap-4 text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
+                  <span>
+                    Plate{' '}
+                    {String(
+                      activeLightboxIndex !== -1 ? activeLightboxIndex + 1 : 1
+                    ).padStart(2, '0')}{' '}
+                    / {String(filteredImages.length).padStart(2, '0')}
+                  </span>
+                  <span className="hidden sm:inline">&bull;</span>
+                  <span className="hidden sm:inline">{selectedImage.category}</span>
+                </div>
+
                 <button
+                  type="button"
                   onClick={closeLightbox}
-                  className="text-xs uppercase tracking-[0.2em] text-white hover:text-white/60 transition-colors"
+                  className="border border-border px-4 py-1.5 text-[10px] uppercase tracking-[0.24em] text-foreground transition-colors hover:border-foreground hover:bg-foreground hover:text-background"
                 >
-                  Close [esc]
+                  Close [Esc]
                 </button>
               </div>
 
-              {/* Prev Arrow */}
-              <button
-                onClick={(e) => { e.stopPropagation(); navigateLightbox(-1); }}
-                className="absolute left-4 md:left-8 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center w-10 h-10 md:w-12 md:h-12 rounded-full border border-white/20 bg-white/5 hover:bg-white/15 backdrop-blur-sm transition-all duration-300 group"
-                aria-label="Previous image"
-              >
-                <svg className="w-5 h-5 text-white/70 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
-                </svg>
-              </button>
+              {/* Central Uncropped Photograph */}
+              <div className="relative my-4 flex flex-1 items-center justify-center overflow-hidden">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigateLightbox(-1);
+                  }}
+                  aria-label="Previous photograph"
+                  className="absolute left-0 z-20 flex h-11 w-11 items-center justify-center border border-border bg-background/90 text-foreground transition-colors hover:border-foreground hover:bg-foreground hover:text-background sm:left-2"
+                >
+                  &larr;
+                </button>
 
-              {/* Next Arrow */}
-              <button
-                onClick={(e) => { e.stopPropagation(); navigateLightbox(1); }}
-                className="absolute right-4 md:right-8 top-1/2 -translate-y-1/2 z-20 flex items-center justify-center w-10 h-10 md:w-12 md:h-12 rounded-full border border-white/20 bg-white/5 hover:bg-white/15 backdrop-blur-sm transition-all duration-300 group"
-                aria-label="Next image"
-              >
-                <svg className="w-5 h-5 text-white/70 group-hover:text-white transition-colors" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
-                </svg>
-              </button>
+                <motion.div
+                  key={selectedImage.id}
+                  initial={{ opacity: 0, scale: 0.985 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.985 }}
+                  transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                  className="lightbox-image relative h-full w-full max-w-5xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Image
+                    src={selectedImage.src}
+                    alt={selectedImage.alt}
+                    fill
+                    sizes="90vw"
+                    className="object-contain"
+                    priority
+                    onContextMenu={(e) => e.preventDefault()}
+                    draggable={false}
+                  />
+                </motion.div>
 
-              {/* Central Image Wrapper */}
-              <motion.div
-                initial={{ scale: 0.98, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.98, opacity: 0 }}
-                transition={{ duration: 0.6, ease: [0.25, 1, 0.5, 1] }}
-                className="relative w-full h-[85vh] max-w-7xl group"
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigateLightbox(1);
+                  }}
+                  aria-label="Next photograph"
+                  className="absolute right-0 z-20 flex h-11 w-11 items-center justify-center border border-border bg-background/90 text-foreground transition-colors hover:border-foreground hover:bg-foreground hover:text-background sm:right-2"
+                >
+                  &rarr;
+                </button>
+              </div>
+
+              {/* Bottom Wall Plaque */}
+              <div
+                className="mx-auto flex w-full max-w-[1680px] flex-col justify-between gap-3 border-t border-border pt-4 sm:flex-row sm:items-end"
                 onClick={(e) => e.stopPropagation()}
               >
-                {/* Lightbox Artist Tag - Subtle Branding */}
-                <div className="absolute -left-12 top-1/2 -translate-y-1/2 z-20 pointer-events-none origin-center -rotate-90 hidden lg:block">
-                  <p className="text-[10px] uppercase tracking-[0.8em] text-foreground/10 whitespace-nowrap">
-                    Authenticated Original — Kwaku Ntiri
-                  </p>
-                </div>
-                <Image
-                  src={selectedImage.src}
-                  alt={selectedImage.alt}
-                  fill
-                  className="object-contain"
-                  priority
-                  onContextMenu={(e) => e.preventDefault()}
-                  draggable={false}
-                />
-              </motion.div>
-
-              {/* Bottom Info Footer */}
-              <div className="absolute bottom-0 left-0 w-full p-8 flex flex-col md:flex-row justify-between items-end md:items-center z-20 gap-4">
                 <div>
-                  <h3 className="text-2xl font-serif text-white uppercase tracking-wider mb-2">{selectedImage.title}</h3>
-                  <p className="text-sm text-white/70 font-light max-w-xl">{selectedImage.description}</p>
+                  <h3 className="font-serif text-xl italic text-foreground sm:text-2xl">
+                    {selectedImage.title}
+                  </h3>
+                  {selectedImage.description && (
+                    <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                      {selectedImage.description}
+                    </p>
+                  )}
                 </div>
-                <div className="text-right">
-                  <p className="text-xs uppercase tracking-[0.2em] text-white/50 mb-1">{selectedImage.category}</p>
-                  <p className="text-xs uppercase tracking-[0.2em] text-white/30">Collection {new Date().getFullYear()}</p>
-                </div>
+                <p className="shrink-0 text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
+                  Kwaku Ntiri &bull; glitchStudioz
+                </p>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
       </section>
 
-      {/* Editorial Bio Overlay */}
+      {/* Curatorial Bio Drawer */}
       <AnimatePresence>
         {showBio && (
           <motion.div
@@ -338,94 +429,98 @@ export default function PortfolioGallery({
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[110] flex justify-end"
           >
-            {/* Backdrop */}
-            <motion.div 
+            <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setShowBio(false)}
-              className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+              className="absolute inset-0 bg-black/40 backdrop-blur-xs"
             />
 
-            {/* Content Panel */}
-            <motion.div
+            <motion.aside
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
-              transition={{ duration: 1, ease: [0.76, 0, 0.24, 1] }}
-              className="relative w-full max-w-2xl bg-muted h-full overflow-y-auto p-12 md:p-24 border-l border-border"
+              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+              className="relative h-full w-full max-w-xl overflow-y-auto border-l border-border bg-background p-8 text-foreground sm:p-14"
             >
-              <button 
-                onClick={() => setShowBio(false)}
-                className="absolute top-12 right-12 text-[10px] uppercase tracking-[0.4em] text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Close [esc]
-              </button>
-
-              <div className="mt-20 space-y-24">
-                <section>
-                  <div className="mb-12">
-                    <p className="text-[10px] uppercase tracking-[0.4em] text-muted-foreground mb-2">Director & Photographer</p>
-                    <h1 className="text-6xl md:text-8xl font-signature text-foreground/90 low-indent">Kwaku Ntiri Aninakwa</h1>
-                  </div>
-                  
-                  <p className="text-[10px] uppercase tracking-[0.4em] text-muted-foreground mb-8">The Philosophy</p>
-                  <h2 className="text-4xl md:text-5xl font-serif text-foreground leading-tight mb-12 uppercase tracking-wide">
-                    Capturing the <span className="font-editorial">unseen</span> rhythm of the mundane.
-                  </h2>
-                  <div className="space-y-8 text-sm text-muted-foreground font-light leading-relaxed text-justify-balanced">
-                    <p>
-                      glitchStudioz is more than a collection of images; it is a clinical yet poetic exploration of existence. 
-                      Every frame is a dialogue between light and shadow, a silent witness to the fleeting moments 
-                      that define our shared human experience.
-                    </p>
-                    <p>
-                      Based in the intersection of street realism and editorial grace, Kwaku Ntiri&rsquo;s work seeks to find 
-                      geometry in chaos and stillness in the rush. We believe that photography is not just 
-                      about seeing, but about feeling the weight of the air within the frame.
-                    </p>
-                  </div>
-                </section>
-
-                <section className="pt-12 border-t border-border">
-                  <p className="text-[10px] uppercase tracking-[0.4em] text-muted-foreground mb-8">The Process</p>
-                  <div className="grid grid-cols-2 gap-12">
-                    <div>
-                      <h4 className="text-xs uppercase tracking-[0.2em] text-foreground mb-4">Analog Soul</h4>
-                      <p className="text-xs text-muted-foreground leading-relaxed">Preserving the grain and the honesty of the physical world in every digital capture.</p>
-                    </div>
-                    <div>
-                      <h4 className="text-xs uppercase tracking-[0.2em] text-foreground mb-4">Digital Precision</h4>
-                      <p className="text-xs text-muted-foreground leading-relaxed">Ultra-high fidelity optimization for the modern era of visual storytelling.</p>
-                    </div>
-                  </div>
-                </section>
-
-                <section className="pt-12 border-t border-border pb-12">
-                  <div className="flex justify-between items-end">
-                    <div className="space-y-4">
-                      <p className="text-[10px] uppercase tracking-[0.4em] text-muted-foreground mb-4">Contact Studio</p>
-                      <p className="text-sm md:text-base font-serif text-foreground tracking-widest uppercase">
-                        <a href="mailto:ntirianinakwa@gmail.com" className="hover:text-muted-foreground transition-colors">ntirianinakwa@gmail.com</a>
-                      </p>
-                      <p className="text-sm md:text-base font-serif text-foreground tracking-widest uppercase">
-                        <a href="https://wa.me/233209742331" className="hover:text-muted-foreground transition-colors">+233 209742331</a>
-                      </p>
-                      <p className="text-sm md:text-base font-serif text-foreground tracking-widest uppercase">
-                        Accra East Legon
-                      </p>
-                    </div>
-                    <div className="text-right">
-                       <p className="text-[9px] uppercase tracking-[0.4em] text-muted-foreground">&copy; {new Date().getFullYear()} glitchStudioz</p>
-                    </div>
-                  </div>
-                </section>
+              <div className="flex items-center justify-between border-b border-border pb-6">
+                <span className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+                  Artist Statement
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowBio(false)}
+                  className="text-[10px] uppercase tracking-[0.24em] text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  Close [Esc]
+                </button>
               </div>
-            </motion.div>
+
+              <div className="mt-12 space-y-12">
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+                    Director &amp; Photographer
+                  </p>
+                  <h2 className="mt-3 font-signature text-5xl text-foreground sm:text-6xl">
+                    Kwaku Ntiri Aninakwa
+                  </h2>
+                </div>
+
+                <div>
+                  <h3 className="font-serif text-2xl font-light leading-snug sm:text-3xl">
+                    Capturing the <em>unseen rhythm</em> of everyday existence.
+                  </h3>
+                  <div className="mt-6 space-y-5 text-sm leading-7 text-muted-foreground">
+                    <p>
+                      glitchStudioz is a photographic practice rooted in Accra, Ghana. Every frame is treated as a quiet dialogue between light, color, and human presence — observing fleeting gestures without artificial staging.
+                    </p>
+                    <p>
+                      Working across portraiture, street documentation, and private commissions, Kwaku Ntiri looks for stillness inside movement and honest character in every subject.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-8 border-t border-border pt-8">
+                  <div>
+                    <h4 className="text-[10px] uppercase tracking-[0.24em] text-foreground">
+                      Natural Proportions
+                    </h4>
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                      Works are exhibited uncropped in the exact framing composed through the lens.
+                    </p>
+                  </div>
+                  <div>
+                    <h4 className="text-[10px] uppercase tracking-[0.24em] text-foreground">
+                      Commissions
+                    </h4>
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                      Available in Accra and internationally for portraits, editorial projects, and weddings.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="border-t border-border pt-8 text-sm space-y-2">
+                  <p className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground mb-3">
+                    Direct Contact
+                  </p>
+                  <p>
+                    <a href="mailto:glitchstudioz@outlook.com" className="hover:underline">
+                      glitchstudioz@outlook.com
+                    </a>
+                  </p>
+                  <p>
+                    <a href="https://wa.me/233209742331" className="hover:underline">
+                      +233 20 974 2331
+                    </a>
+                  </p>
+                  <p className="text-muted-foreground">East Legon, Accra</p>
+                </div>
+              </div>
+            </motion.aside>
           </motion.div>
         )}
       </AnimatePresence>
     </>
-
   );
 }
