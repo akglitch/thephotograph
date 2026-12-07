@@ -10,10 +10,10 @@ import { XMarkIcon } from '@heroicons/react/24/outline';
 import ThemeToggle from './ThemeToggle';
 
 const navigationLinks = [
-  { name: 'Home', href: '/' },
-  { name: 'Portfolio', href: '/gallery' },
-  { name: 'Wedding', href: '/wedding' },
-  { name: 'Contact', href: '/contact' },
+  { name: 'Index', href: '/' },
+  { name: 'Collection', href: '/gallery' },
+  { name: 'Weddings', href: '/wedding' },
+  { name: 'Inquire', href: '/contact' },
 ];
 
 export default function SideNav({
