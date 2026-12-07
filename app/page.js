@@ -29,10 +29,9 @@ const heroPlates = [
   },
 ];
 
-// Curated rows of uncropped works using their true natural aspect ratios
+// Single curated row of 3 uncropped works using their true natural aspect ratios
 const curatedRowIds = [
-  [51, 42, 48], // Landscape (4:3) + Portrait (3:4) + Landscape (3:2)
-  [4, 37, 44, 50], // Portrait + Landscape + Portrait + Portrait
+  [4, 31, 50],
 ];
 
 const seriesIndex = [
@@ -196,9 +195,6 @@ export default function HomePage() {
         <div className="relative z-20 mx-auto w-full max-w-[1680px] px-6 pb-12 pt-32 md:px-12 md:pb-16 lg:px-16">
           <div className="flex flex-col justify-between gap-10 lg:flex-row lg:items-end">
             <div className="max-w-4xl">
-              <p className="mb-5 text-[10px] uppercase tracking-[0.34em] text-white/75">
-                glitchStudioz &bull; Accra, Ghana
-              </p>
               <h1 className="font-serif text-5xl font-light leading-[1.02] tracking-tight sm:text-6xl md:text-7xl lg:text-8xl">
                 Honest moments,
                 <br />
@@ -296,7 +292,7 @@ export default function HomePage() {
                     <motion.article
                       key={image.id}
                       {...fade}
-                      style={{ flexGrow: ratio, flexBasis: `${ratio * 180}px` }}
+                      style={{ flexGrow: ratio, flexBasis: 0 }}
                       className="group min-w-0"
                     >
                       <Link href="/gallery" className="block overflow-hidden bg-muted">
