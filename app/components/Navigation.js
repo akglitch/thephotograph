@@ -7,7 +7,7 @@ import SideNav from './SideNav';
 import ThemeToggle from './ThemeToggle';
 
 const navLinks = [
-  { name: 'Index', href: '/' },
+  { name: 'Home', href: '/' },
   { name: 'Collection', href: '/gallery' },
   { name: 'Weddings', href: '/wedding' },
   { name: 'Inquire', href: '/contact' },
